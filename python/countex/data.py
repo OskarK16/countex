@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 
 from pathlib import Path
 from PIL import Image
@@ -7,11 +8,11 @@ from torch.utils.data import Dataset
 
 class ImageListDataset(Dataset):
     """
-        A list of (image path, label) pairs with a transform applied on load.
+    A list of (image path, label) pairs with a transform applied on load.
     """
 
     def __init__(self, samples, class_names, transform = None):
-        self.samples = samples # list of tuples (image_path, label)
+        self.samples = samples # list of tuples (a path to an image, label as a number)
         self.class_names = class_names
         self.transform = transform
 
@@ -34,23 +35,27 @@ def _read_lines(path):
 
 
 def load_awa2_samples(root):
+    """
+
+    :param root: path to AwA2 root directory
+    :return:
+    """
+
     root = Path(root)
-    class_names = [parts[1] for parts in _read_lines(root / "classes.txt")]
+    class_names = [parts[1] for parts in _read_lines(root / "classes.txt")] # each line of format: "1 antelope"
 
     samples = []
     for label, name in enumerate(class_names):
-        class_dir = root / "JPEGImages" / name
+        class_dir = root / "JPEGImages" / name # path to a specific class folder
         for path in sorted(class_dir.glob("*.jpg")):
             samples.append((path, label))
-
-    if not samples:
-        raise FileNotFoundError(f"No AwA2 images found - {root / 'JPEGImages'}")
 
     return samples, class_names
 
 
 def split_stratified(samples, test_ratio, seed):
-    """AwA2 has no official train/test split for standard classification,
+    """
+    AwA2 has no official train/test split for standard classification,
     so we make a per-class random split that is reproducible given the seed.
     """
 
@@ -69,7 +74,12 @@ def split_stratified(samples, test_ratio, seed):
 
 
 def load_cub_splits(root):
-    """Return (train_samples, test_samples, class_names) using the official CUB split."""
+    """
+
+    :param root: path to Cub root directory
+    :return (train_samples, test_samples, class_names) using the official CUB split.
+    """
+
     root = Path(root)
     class_names = [parts[1] for parts in _read_lines(root / "classes.txt")]
     paths = {int(i): p for i, p in _read_lines(root / "images.txt")}
@@ -81,6 +91,30 @@ def load_cub_splits(root):
         sample = (root / "images" / paths[image_id], labels[image_id])
         (train if is_train[image_id] else test).append(sample)
     return train, test, class_names
+
+
+def load_imagenet_samples(root, split):
+    """
+    List the ImageNet images of one split
+
+    :param root: ImageNet root with ILSVRC/Data/CLS-LOC/{train,val} and LOC_val_solution.csv
+    :param split: "train" or "val"
+    :return: (list of (image path, label), list of wnids)
+    """
+
+    root = Path(root)
+    images = root / "ILSVRC" / "Data" / "CLS-LOC"
+    wnids = sorted(d.name for d in (images / "train").iterdir() if d.is_dir())
+    label_of = {wnid: i for i, wnid in enumerate(wnids)}
+
+    if split == "train":
+        samples = [(path, label_of[wnid]) for wnid in wnids for path in sorted((images / "train" / wnid).glob("*.JPEG"))]
+    else:
+        solution = pd.read_csv(root / "LOC_val_solution.csv")
+        samples = [(images / "val" / f"{image_id}.JPEG", label_of[prediction.split()[0]])
+                   for image_id, prediction in sorted(zip(solution["ImageId"], solution["PredictionString"]))]
+
+    return samples, wnids
 
 
 def build_datasets(dataset, root, train_transform, eval_transform, test_ratio = 0.2, seed = 2026):

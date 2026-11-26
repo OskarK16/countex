@@ -8,6 +8,7 @@ def get_device():
     """
     :return: the device on which the model is being trained.
     """
+
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 

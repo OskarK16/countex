@@ -9,6 +9,7 @@ from tqdm import tqdm
 
 from countex.data import build_datasets
 from countex.models import MODEL_NAMES, build_classifier
+from countex.paths import CHECKPOINTS_DIR, RESULTS_DIR
 from countex.utils import get_device, set_seed
 
 
@@ -17,28 +18,37 @@ BATCH_SIZE = 32
 NUM_WORKERS = 4
 SEED = 2026
 AWA2_TEST_RATIO = 0.2
-CLIP_NORMALIZE = True   # L2-normalise CLIP image embeddings before the linear head
+
+# Standard CLIP linear probe on the raw encoder output. With L2-normalised inputs (norm 1 instead of ~10)
+# the linear layer stayed far from converged in 10 epochs (CLIP+linear CUB: train loss 4.07 ~ log 200).
+CLIP_NORMALIZE = False
 NUM_CLASSES = {"awa2": 50, "cub": 200}
-RESULTS_FILE = "results/accuracies.txt"
+RESULTS_FILE = RESULTS_DIR / "accuracies.txt"
 DISPLAY_NAMES = {"clip_linear": "CLIP+linear", "resnet18": "ResNet18", "resnet50": "ResNet50",
                  "awa2": "AwA2", "cub": "CUB"}
 
 LINEAR_LR = 1e-3
 FINETUNE_HEAD_LR = 1e-2
 FINETUNE_BACKBONE_LR = 1e-3
+
 FINETUNE_MOMENTUM = 0.9
 FINETUNE_WEIGHT_DECAY = 1e-4
 
 
 def training_mode(model_name, dataset):
-    """Appendix A.1: ResNets are fine-tuned on CUB; everything else is a linear probe."""
+    """
+    ResNets are fine-tuned on CUB, everything else is a linear probe.
+    """
+
     return "finetune" if (dataset == "cub" and model_name != "clip_linear") else "linear"
 
 
 def build_optimizer(model, mode):
+    # CLIP+Linear / ResNet on AwA
     if mode == "linear":
         return torch.optim.Adam(model.fc.parameters(), lr = LINEAR_LR)
 
+    # ResNet on CUB
     backbone = [p for name, p in model.named_parameters() if not name.startswith("fc.")]
     groups = [
         {"params": model.fc.parameters(), "lr": FINETUNE_HEAD_LR},
@@ -76,12 +86,12 @@ def main(args):
     set_seed(SEED)
     device = get_device()
     mode = training_mode(args.model, args.dataset)
-    out_dir = Path(args.output_dir or f"checkpoints/{args.model}_{args.dataset}")
+
+    out_dir = Path(args.output_dir or CHECKPOINTS_DIR / f"{args.model}_{args.dataset}")
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"device={device}  model={args.model}  dataset={args.dataset}  mode={mode}")
 
-    model, train_tf, eval_tf = build_classifier(
-        args.model, NUM_CLASSES[args.dataset], clip_normalise=CLIP_NORMALIZE)
+    model, train_tf, eval_tf = build_classifier(args.model, NUM_CLASSES[args.dataset], clip_normalise = CLIP_NORMALIZE)
     if mode == "linear":
         model.requires_grad_(False)
         model.fc.requires_grad_(True)
@@ -133,9 +143,8 @@ def main(args):
 
     print(f"saved to {out_dir}  (final test acc {history[-1]['test_acc']:.4f})")
 
-    results_file = Path(RESULTS_FILE)
-    results_file.parent.mkdir(parents = True, exist_ok = True)
-    with open(results_file, "a") as f:
+    RESULTS_FILE.parent.mkdir(parents = True, exist_ok = True)
+    with open(RESULTS_FILE, "a") as f:
         f.write(f"{DISPLAY_NAMES[args.model]} {DISPLAY_NAMES[args.dataset]}: {100 * history[-1]['test_acc']:.2f}%\n")
 
 
@@ -144,6 +153,6 @@ if __name__ == "__main__":
     parser.add_argument("--dataset", required=True, choices=("awa2", "cub"))
     parser.add_argument("--data-root", required=True, help="Path to Animals_with_Attributes2/ or CUB_200_2011/")
     parser.add_argument("--model", required=True, choices=MODEL_NAMES)
-    parser.add_argument("--output-dir", default=None, help="Default: checkpoints/<model>_<dataset>")
+    parser.add_argument("--output-dir", default=None, help="Default: results/checkpoints/<model>_<dataset>")
 
     main(parser.parse_args())

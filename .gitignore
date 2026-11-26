@@ -3,5 +3,9 @@
 __pycache__/
 *.pyc
 .venv/
-checkpoints/
+results/*
 *.sbatch
+README.md
+README2.md
+README_stats.md
+python/12_explanation_stats.py
